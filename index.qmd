@@ -8,6 +8,8 @@ format:
       # backticks stop Pandoc's smart typography turning "--" into an en dash
       narrative-background-color-sidebar: "`var(--brand-light-purple)`"
       narrative-text-color-sidebar: "`var(--brand-black)`"
+      narrative-background-color-overlay: "`var(--brand-light-purple)`"
+      narrative-text-color-overlay: "`var(--brand-black)`"
       section-background-color: "`var(--brand-white)`"
 ---
 
