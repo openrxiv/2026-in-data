@@ -1,0 +1,841 @@
+---
+title: "bioRxiv & medRxiv: 2026 in data"
+author: "Olaya Fernández Gayol, on behalf of the bioRxiv & medRxiv team"
+format:
+  closeread-html:
+    css: https://cdn.jsdelivr.net/gh/openrxiv/brand-openrxiv@main/styles.css
+    cr-style:
+      # backticks stop Pandoc's smart typography turning "--" into an en dash
+      narrative-background-color-sidebar: "`var(--brand-light-purple)`"
+      narrative-text-color-sidebar: "`var(--brand-black)`"
+      section-background-color: "`var(--brand-white)`"
+---
+
+```{r}
+#| warning: false
+#| message: false
+
+# SET UP
+
+library(tidyverse)
+library(scales)
+library(tidytext)
+library(ggwordcloud)
+library(brand.yml)
+library(rworldmap)
+library(countrycode)
+library(sf)
+library(showtext)
+library(zendown)
+
+# Brand-related settings
+brand <- read_brand_yml("_brand/_brand.yml")
+# Note that package brand.yml changes hyphens to underscores so those need swapping when calling later
+
+# Family names from the brand file
+base_font <- brand$typography$base$family # "Geist"
+
+font_add_google(base_font)
+showtext_auto()
+
+# Make text drawn by showtext match knitr's figure dpi
+showtext_opts(dpi = 96)
+
+# Use Geist for every ggplot by default
+theme_set(theme_minimal(base_family = base_font))
+
+# Use Geist for geom_text/geom_label
+update_geom_defaults("text", list(family = base_font))
+update_geom_defaults("label", list(family = base_font))
+
+## Converts any column with "date" in the name to Date class
+## Automatically detects format (mdy, dmy, or ymd)
+convert_dates <- function(df) {
+  date_cols <- names(df)[grepl("date", names(df), ignore.case = TRUE)]
+
+  df |>
+    mutate(across(
+      all_of(date_cols),
+      \(x) as_date(parse_date_time(x, "mdy")),
+      .names = "{.col}"
+    ))
+}
+
+```
+
+```{r}
+#| warning: false
+#| message: false
+
+# LOAD DATA FROM ZENODO (doi: 10.5281/zenodo.25399403)
+
+# 2026 - new papers posted
+openrxiv_data_2026 <- zen_file(
+  deposit_id = 25399403,
+  file_name = "openrxiv_posted_2026.csv"
+) |>
+  read.csv() |>
+  convert_dates()
+
+# 2026 - revisions posted
+openrxiv_data_2026_rev <- zen_file(
+  deposit_id = 25399403,
+  file_name = "openrxiv_revised_2026.csv"
+) |>
+  read.csv() |>
+  convert_dates()
+
+# 2025 - new papers posted
+openrxiv_data_2025 <- zen_file(
+  deposit_id = 25399403,
+  file_name = "openrxiv_posted_2025.csv"
+) |>
+  read.csv() |>
+  convert_dates()
+
+# Comments and community reviews
+context <- zen_file(
+  deposit_id = 25399403,
+  file_name = "openrxiv_comments_cr_2026.csv"
+) |>
+  read.csv() |>
+  convert_dates()
+
+# Published in 2026
+openrxiv_published_2026 <- zen_file(
+  deposit_id = 25399403,
+  file_name = "openrxiv-published-2026.csv"
+) |>
+  read.csv() |>
+  convert_dates()
+```
+
+::: {style="font-size: 1.5em;"}
+2026 was a big year at bioRxiv and medRxiv. Explore some of the data with us!
+:::
+
+```{r}
+#| include: false
+
+# Posts per year, by server
+
+server_labels <- c(biorxiv = "bioRxiv", medrxiv = "medRxiv")
+
+# Graph colors (from brand)
+server_colors <- c(
+  "bioRxiv" = brand_color_pluck(brand, "bio_red"), #package changes hyphen for underscore
+  "medRxiv" = brand_color_pluck(brand, "med_blue") #package changes hyphen for underscore
+)
+
+openrxiv_posts_year <- bind_rows(
+  `2025` = openrxiv_data_2025,
+  `2026` = openrxiv_data_2026,
+  .id = "year"
+) |>
+  count(year, server, name = "posts") |>
+  mutate(
+    year = factor(year, levels = c("2025", "2026")),
+    server = factor(server_labels[server], levels = rev(server_labels))
+  )
+
+openrxiv_posts_year_total <- openrxiv_posts_year |>
+  summarise(posts = sum(posts), .by = year)
+
+# Shared y-limit so bar heights are comparable across steps
+subs_y_max <- max(openrxiv_posts_year_total$posts) * 1.1
+
+# Base plot
+subs_year_plot <- function(years_shown) {
+  shown <- filter(openrxiv_posts_year, year %in% years_shown)
+  shown_total <- filter(openrxiv_posts_year_total, year %in% years_shown)
+
+  # Server names next to the 2026 bar, centered on each segment
+  server_keys <- shown |>
+    filter(year == "2026") |>
+    arrange(desc(server)) |>
+    mutate(y = cumsum(posts) - posts / 2)
+
+  ggplot(shown, aes(x = year, y = posts, fill = server)) +
+    geom_col(width = 0.6) +
+    geom_text(
+      aes(label = scales::comma(posts)),
+      position = position_stack(vjust = 0.5),
+      color = "white",
+      size = 5,
+      fontface = "bold"
+    ) +
+    geom_text(
+      data = shown_total,
+      aes(x = year, y = posts, label = scales::comma(posts)),
+      inherit.aes = FALSE,
+      vjust = -0.5,
+      size = 6,
+      fontface = "bold"
+    ) +
+    geom_text(
+      data = server_keys,
+      aes(x = 2.35, y = y, label = server, color = server),
+      inherit.aes = FALSE,
+      hjust = 0,
+      size = 5,
+      fontface = "bold"
+    ) +
+    scale_fill_manual(values = server_colors) +
+    scale_color_manual(values = server_colors) +
+    scale_x_discrete(
+      limits = levels(openrxiv_posts_year$year),
+      labels = \(x) if_else(x %in% years_shown, x, ""),
+      expand = expansion(add = c(0.6, 0.9))
+    ) +
+    scale_y_continuous(
+      limits = c(0, subs_y_max),
+      labels = scales::comma,
+      expand = expansion(mult = c(0, 0))
+    ) +
+    labs(
+      title = "bioRxiv & medRxiv preprints posted",
+      x = NULL,
+      y = "Preprints\n"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(size = rel(1.6), face = "bold"),
+      plot.title.position = "plot",
+      axis.title = element_text(size = rel(1.5)),
+      axis.text = element_text(size = rel(1.5)),
+      panel.grid.major.x = element_blank(),
+      legend.position = "none"
+    )
+}
+
+# % change in posted manuscripts, 2026 vs 2025
+posted_2025 <- openrxiv_posts_year_total$posts[
+  openrxiv_posts_year_total$year == "2025"
+]
+posted_2026 <- openrxiv_posts_year_total$posts[
+  openrxiv_posts_year_total$year == "2026"
+]
+
+yearly_delta <- (posted_2026 - posted_2025) / posted_2025
+```
+
+```{r}
+#| include: false
+
+#  Direct submissions vs Journal transfers, by server
+
+openrxiv_posts_ingest <- openrxiv_data_2026 |>
+  count(server, received_via_ingest, name = "posts") |>
+  mutate(
+    server = factor(server_labels[server], levels = server_labels),
+    route = factor(
+      if_else(received_via_ingest, "Journal transfer", "Direct submission"),
+      levels = c("Journal transfer", "Direct submission")
+    ),
+    fill_key = paste(server, route)
+  )
+
+n_direct <- sum(openrxiv_posts_ingest$posts[
+  !openrxiv_posts_ingest$received_via_ingest
+])
+n_ingest <- sum(openrxiv_posts_ingest$posts[
+  openrxiv_posts_ingest$received_via_ingest
+])
+
+# Graph colors (from brand)
+# Before the reveal, direct submissions are dark; on reveal, transfers take
+# the dark color and direct submissions fade to the light one.
+route_colors_direct <- c(
+  "bioRxiv Direct submission" = brand_color_pluck(brand, "bio_red"),
+  "medRxiv Direct submission" = brand_color_pluck(brand, "med_blue")
+)
+route_colors_reveal <- c(
+  "bioRxiv Direct submission" = brand_color_pluck(brand, "bio_red_light"),
+  "bioRxiv Journal transfer" = brand_color_pluck(brand, "bio_red"),
+  "medRxiv Direct submission" = brand_color_pluck(brand, "med_blue_light"),
+  "medRxiv Journal transfer" = brand_color_pluck(brand, "med_blue")
+)
+
+# y-limit from the tallest server bar (all routes)
+ingest_y_max <- openrxiv_posts_ingest |>
+  summarise(posts = sum(posts), .by = server) |>
+  pull(posts) |>
+  max() *
+  1.1
+
+ingest_plot <- function(show_ingest = TRUE) {
+  shown <- if (show_ingest) {
+    openrxiv_posts_ingest
+  } else {
+    filter(openrxiv_posts_ingest, !received_via_ingest)
+  }
+  route_colors <- if (show_ingest) route_colors_reveal else route_colors_direct
+
+  # Label each segment to the right of its bar (direct sits at the bottom)
+  labels <- shown |>
+    arrange(server, desc(route)) |>
+    mutate(y = cumsum(posts) - posts / 2, .by = server)
+
+  ggplot(shown, aes(x = server, y = posts, fill = fill_key, group = route)) +
+    geom_col(width = 0.5) +
+    geom_text(
+      data = labels,
+      aes(
+        x = as.numeric(server) + 0.3,
+        y = y,
+        label = paste0(route, "\n", scales::comma(posts)),
+        color = fill_key
+      ),
+      hjust = 0,
+      size = 4.5,
+      fontface = "bold",
+      lineheight = 0.9
+    ) +
+    scale_fill_manual(values = route_colors) +
+    scale_color_manual(values = route_colors) +
+    scale_x_discrete(expand = expansion(add = c(0.5, 1.1))) +
+    scale_y_continuous(
+      limits = c(0, ingest_y_max),
+      labels = scales::comma,
+      expand = expansion(mult = c(0, 0))
+    ) +
+    labs(
+      title = "bioRxiv & medRxiv preprints posted",
+      x = NULL,
+      y = "Preprints\n"
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(size = rel(1.6), face = "bold"),
+      plot.title.position = "plot",
+      axis.title = element_text(size = rel(1.5)),
+      axis.text = element_text(size = rel(1.5)),
+      panel.grid.major.x = element_blank(),
+      legend.position = "none"
+    )
+}
+```
+
+```{r}
+#| include: false
+# Daily submissions (posted)
+
+daily_subs <- openrxiv_data_2026 |>
+  mutate(date = as.Date(first_version_submission_date)) |>
+  count(date, day_type, name = "submissions")
+
+max_subs <- daily_subs |>
+  slice_max(submissions, n = 1)
+
+min_subs <- daily_subs |>
+  slice_min(submissions, n = 1)
+
+submissions_base <- ggplot(
+  daily_subs,
+  aes(x = date, y = submissions, color = day_type)
+) +
+  geom_blank() +
+  scale_color_manual(
+    values = c(
+      "Weekday" = brand_color_pluck(brand, "medium_green"),
+      "Weekend" = brand_color_pluck(brand, "bright_green")
+    ),
+    limits = c("Weekday", "Weekend")
+  ) +
+  annotate(
+    "text",
+    x = as.Date("2026-01-25"),
+    y = 300,
+    label = "Weekdays",
+    vjust = 0,
+    hjust = 0,
+    color = brand_color_pluck(brand, "medium_green"),
+    fontface = "bold",
+    size = 6
+  ) +
+  labs(
+    title = "bioRxiv & medRxiv daily manuscript submissions",
+    x = "\nDate",
+    y = "Preprints\n",
+    color = "Day type"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = rel(1.6), face = "bold"),
+    plot.title.position = "plot",
+    axis.title = element_text(size = rel(1.5)),
+    axis.text = element_text(size = rel(1.5))
+  ) +
+  guides(color = "none") +
+  labs(caption = "Note: only shows posted preprints")
+
+# Weekdays
+submissions_plot <- submissions_base +
+  geom_point(data = filter(daily_subs, day_type == "Weekday"))
+
+# Weekends
+submissions_plot_weekend <- submissions_base +
+  geom_point() +
+  annotate(
+    "text",
+    x = as.Date("2026-01-25"),
+    y = 120,
+    label = "Weekends",
+    vjust = 0,
+    hjust = 0,
+    color = brand_color_pluck(brand, "bright_green"),
+    fontface = "bold",
+    size = 6
+  )
+```
+
+```{r}
+#| include: false
+#  Days to post
+
+posted_3_days <- openrxiv_data_2026 |>
+  filter(days_to_post <= 3) |>
+  count(days_to_post)
+
+posted_3_days_ratio <- sum(posted_3_days$n) / nrow(openrxiv_data_2026)
+
+cap <- 8 # 99% percentile
+#quantile(openrxiv_data_2026$days_to_post, c(.9, .95, .99))[3] # 99% percentile
+
+distr_days_to_post <- openrxiv_data_2026 |>
+  filter(days_to_post >= 0) |>
+  mutate(
+    delay = if_else(
+      days_to_post >= cap,
+      paste0(cap, "+"),
+      as.character(days_to_post)
+    ),
+    delay = factor(
+      delay,
+      levels = c(as.character(0:(cap - 1)), paste0(cap, "+"))
+    )
+  ) |>
+  count(delay) |>
+  mutate(
+    delay_degree = case_when(
+      delay == paste0(cap, "+") ~ "overflow",
+      delay %in% c("4", "5", "6", "7") ~ "mid",
+      .default = "fast"
+    )
+  )
+
+distr_days_to_post_plot <- distr_days_to_post |>
+  ggplot(aes(x = delay, y = n, fill = delay_degree)) +
+  geom_col() +
+  scale_fill_manual(
+    values = c(
+      fast = brand_color_pluck(brand, "medium_green"),
+      mid = "#4E9A5C",
+      overflow = "grey60"
+    ),
+    guide = "none"
+  ) +
+  labs(
+    title = "Days from submission to posting on bioRxiv/medRxiv",
+    x = "\nDays to post",
+    y = "Manuscripts\n"
+  ) +
+  scale_y_continuous(labels = scales::comma) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = rel(1.6), face = "bold"),
+    plot.title.position = "plot",
+    axis.title = element_text(size = rel(1.5)),
+    axis.text = element_text(size = rel(1.5))
+  )
+```
+
+```{r}
+#| include: false
+
+# Revisions
+revised <- nrow(openrxiv_data_2026_rev)
+```
+
+```{r}
+#| include: false
+
+# Comments & Community Reviews
+context <- context |>
+  mutate(
+    server = factor(server_labels[server], levels = rev(server_labels))
+  )
+
+server_keys_context <- context |>
+  filter(context_type == "community_reviews") |>
+  arrange(desc(server)) |>
+  mutate(y = cumsum(n) - n / 2)
+
+context_plot <- context |>
+  ggplot(aes(x = context_type, y = n, fill = server)) +
+  geom_col(width = 0.6) +
+  geom_text(
+    aes(label = scales::comma(n)),
+    position = position_stack(vjust = 0.5),
+    color = "white",
+    size = 5,
+    fontface = "bold"
+  ) +
+  geom_text(
+    data = server_keys_context,
+    aes(x = 2.35, y = y, label = server, color = server),
+    inherit.aes = FALSE,
+    hjust = 0,
+    size = 5,
+    fontface = "bold"
+  ) +
+
+  scale_fill_manual(values = server_colors) +
+  scale_color_manual(values = server_colors) +
+  scale_x_discrete(
+    labels = c(comments = "Comments", community_reviews = "Community Reviews"),
+    expand = expansion(add = c(0.6, 1.1))
+  ) +
+  scale_y_continuous(
+    labels = scales::comma,
+    expand = expansion(mult = c(0, 0))
+  ) +
+  coord_cartesian(clip = "off") +
+  labs(
+    title = "bioRxiv & medRxiv preprints with\ncomments and community reviews",
+    x = NULL,
+    y = "Preprints\n"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = rel(1.6), face = "bold"),
+    plot.title.position = "plot",
+    axis.title = element_text(size = rel(1.5)),
+    axis.text = element_text(size = rel(1.5)),
+    panel.grid.major.x = element_blank(),
+    legend.position = "none"
+  )
+```
+
+```{r}
+#| include: false
+# Published at a journal (2026)
+
+# 50% of articles are published within this many days
+published_p50 <- ceiling(quantile(
+  openrxiv_published_2026$delay_days,
+  0.50,
+  na.rm = TRUE
+))
+
+published_plot <- openrxiv_published_2026 %>%
+  mutate(within_p50 = delay_days <= published_p50) %>%
+  ggplot(aes(delay_days, fill = within_p50)) +
+  geom_histogram(binwidth = 30) +
+  scale_fill_manual(
+    values = c(`TRUE` = "#027116", `FALSE` = "grey60"),
+    guide = "none"
+  ) +
+  annotate(
+    "text",
+    x = published_p50 + 200,
+    y = 1250,
+    vjust = 1.5,
+    hjust = 0,
+    label = paste0(
+      "50% of articles took more \nthan ",
+      round(time_length(days(published_p50), "months"), 1),
+      " months to publish"
+    ),
+    size = 14 / .pt
+  ) +
+  labs(
+    x = "\nDays between preprint deposition and journal publication",
+    y = "Number of articles\n",
+    title = "Time to publication",
+    subtitle = "Journal version published in 2026"
+  ) +
+  coord_cartesian(xlim = c(-100, 1000)) +
+  scale_y_continuous(
+    labels = scales::comma,
+    expand = expansion(mult = c(0, 0))
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold", size = rel(1.6)),
+    plot.title.position = "plot",
+    axis.title = element_text(size = rel(1.5)),
+    #axis.title.y = element_text(margin = margin(t = 0, r = 10, b = 0, l = 0)),
+    axis.text = element_text(size = rel(1.5)),
+    panel.grid.major.x = element_blank(),
+    legend.position = "none"
+  )
+```
+
+```{r}
+#| include: false
+
+# CONTENT ANALYSIS
+
+bio_posted_2026 <- openrxiv_data_2026 |> filter(server == "biorxiv")
+med_posted_2026 <- openrxiv_data_2026 |> filter(server == "medrxiv")
+
+# Structural boilerplate words common in structured abstracts, not informative content
+custom_stopwords <- tibble(
+  word = c(
+    "background",
+    "introduction",
+    "methods",
+    "method",
+    "methodology",
+    "results",
+    "result",
+    "discussion",
+    "conclusion",
+    "conclusions",
+    "objective",
+    "objectives",
+    "abstract",
+    "summary"
+  )
+)
+
+# bioRxiv abstracts
+bio_abstract_words <- bio_posted_2026 |>
+  select(doi, subject_code, abstract) |>
+  unnest_tokens(word, abstract) |>
+  filter(str_detect(word, "[a-z]")) |> # drop pure numbers/punctuation
+  anti_join(stop_words, by = "word") |> #stop_words (from tidytext)
+  anti_join(custom_stopwords, by = "word")
+
+# Top words across bioRxiv abstracts
+bio_top_words <- bio_abstract_words |>
+  count(word, sort = TRUE) |>
+  slice_head(n = 100)
+
+bio_word_cloud <- ggplot(
+  bio_top_words,
+  aes(label = word, size = n, color = n)
+) +
+  geom_text_wordcloud_area(rm_outside = TRUE) + # Prevents words from clipping out of bounds
+  scale_size_area(max_size = 30) + # Controls maximum word sizing
+  scale_color_viridis_c(option = "mako", direction = -1, trans = "log10") + # Adds color palette
+  theme_minimal() # Keeps background clean
+
+# medRxiv abstracts
+med_abstract_words <- med_posted_2026 |>
+  select(doi, subject_code, abstract) |>
+  unnest_tokens(word, abstract) |>
+  filter(str_detect(word, "[a-z]")) |> # drop pure numbers/punctuation
+  anti_join(stop_words, by = "word") |> #stop_words (from tidytext)
+  anti_join(custom_stopwords, by = "word")
+
+# Top words across medRxiv abstracts
+med_top_words <- med_abstract_words |>
+  count(word, sort = TRUE) |>
+  slice_head(n = 100)
+
+med_word_cloud <- ggplot(
+  med_top_words,
+  aes(label = word, size = n, color = n)
+) +
+  geom_text_wordcloud_area(rm_outside = TRUE) + # Prevents words from clipping out of bounds
+  scale_size_area(max_size = 30) + # Controls maximum word sizing
+  scale_color_viridis_c(option = "mako", direction = -1, trans = "log10") + # Adds color palette
+  theme_minimal() # Keeps background clean
+
+```
+
+
+
+```{r}
+#| include: false
+# World map
+# Disclaimer: Not all preprints have available data for CA country
+
+country_counts <- openrxiv_data_2026 |>
+  mutate(
+    iso3 = countrycode(
+      corresponding_authors_country,
+      origin = "country.name",
+      destination = "iso3c",
+      custom_match = c(
+        "Cananda" = "CAN",
+        "Cote d'Ivoir" = "CIV",
+        "Netherlands, Netherlands" = "NLD"
+      )
+    )
+  ) |>
+  count(iso3)
+
+map <- joinCountryData2Map(
+  country_counts,
+  joinCode = "ISO3",
+  nameJoinColumn = "iso3"
+)
+
+countries_plot <- st_as_sf(map) |>
+  ggplot() +
+  geom_sf(aes(fill = n), colour = "grey70", linewidth = 0.1) +
+  scale_fill_viridis_c(
+    option = "mako",
+    direction = -1,
+    trans = "log10", # log scale to handle the huge range in counts
+    labels = label_comma(),
+    na.value = "white",
+    name = "Corresponding\nauthors"
+  ) +
+  coord_sf(crs = "+proj=robin") +
+  theme_void() +
+  theme(
+    legend.position = "bottom",
+    legend.key.width = unit(2, "cm")
+  )
+```
+
+:::{.cr-section}
+
+In 2026, **`r comma(posted_2026)` new preprints** were posted to bioRxiv and medRxiv. @cr-ms-posted
+
+That's a **`r percent(yearly_delta)` increase** from last year! @cr-ms-posted-comp
+
+Most were submitted through [submit.biorxiv.org](https://submit.biorxiv.org) and [submit.medrxiv.org](https://submit.medrxiv.org) by the authors. @cr-ms-posted-direct
+
+But did you know you can submit from over 200 partner journals (to [bioRxiv](https://www.biorxiv.org/content/about-biorxiv#:~:text=DIRECT%20TRANSFER%20FROM%20BIORXIV%20TO%20JOURNALS%20OR%20PEER%20REVIEW%20SERVICES%20(B2J)), to [medRxiv](https://www.medrxiv.org/content/about-medrxiv#:~:text=DIRECT%20TRANSFER%20FROM%20MEDRXIV%20TO%20JOURNALS%20(M2J))) during journal submission? 
+
+The authors of these **`r comma(n_ingest)` papers** did just that! @cr-ms-posted-ingest
+
+Papers come in every day... @cr-ms-posted-daily
+
+But scientists *do* take time off 😉 @cr-ms-posted-day-of-week
+
+With these volumes, it's pretty amazing that **`r percent(posted_3_days_ratio)` of papers post within 3 days of submission**, after being screened by our team. @cr-ms-posted-days-to-post
+
+And posting the preprint is just the beginning! 🎉 @cr-ms-posted-email
+
+Authors can update the manuscript at any point prior to publication at a journal. @cr-revision
+
+This year, **`r comma(revised)` bioRxiv & medRxiv preprints** were revised. Including our own preprint about bioRxiv! @cr-ms-revised
+
+Posted preprints can also get [comments](https://connect.biorxiv.org/news/2022/03/21/commenting_on_preprints) and [reviews from community initiatives](https://connect.biorxiv.org/eval/discussions). If you have never posted one, maybe consider writing your first one in 2027! @cr-ms-reviewed
+
+And eventually, many preprints get published at a journal. This year, over `r comma(floor(nrow(openrxiv_published_2026) / 1000) * 1000)` preprints were published in peer-reviewed journals, and thanks to being preprints first, they were already available significantly earlier. @cr-ms-published
+
+Now let's look a bit into the content of bioRxiv and medRxiv abstracts...  @cr-blank
+
+Across bioRxiv's 25 subject categories, biology's building blocks really come through! @cr-ms-posted-abstracts-bio
+
+And in medRxiv's 51 subject categories, it's pretty clear that clinicians really like their [C]{.underline}onfidence [I]{.underline}ntervals! @cr-ms-posted-abstracts-med
+
+Thank you to all the authors and readers from all over the world who continue to support our non-profit preprint servers! We hope to see you again in 2027. @cr-ca-countries
+
+
+
+:::{#cr-ms-posted}
+
+```{r}
+subs_year_plot("2026")
+```
+:::
+
+:::{#cr-ms-posted-comp}
+
+```{r}
+subs_year_plot(c("2025", "2026"))
+```
+:::
+
+
+:::{#cr-ms-posted-direct}
+
+```{r}
+ingest_plot(show_ingest = FALSE)
+```
+:::
+
+:::{#cr-ms-posted-ingest}
+
+```{r}
+ingest_plot(show_ingest = TRUE)
+```
+:::
+
+
+:::{#cr-ms-posted-daily}
+
+```{r}
+submissions_plot
+```
+:::
+
+:::{#cr-ms-posted-day-of-week}
+
+```{r}
+submissions_plot_weekend
+```
+:::
+
+
+:::{#cr-ms-posted-days-to-post}
+
+```{r}
+distr_days_to_post_plot
+```
+:::
+
+:::{#cr-ms-posted-email}
+![](img/posted.jpeg)
+:::
+
+:::{#cr-revision}
+![](img/revision.png)
+:::
+
+:::{#cr-ms-revised}
+
+![](img/our-preprint.png)
+:::
+
+:::{#cr-ms-reviewed}
+
+```{r}
+context_plot
+```
+:::
+
+:::{#cr-ms-published}
+
+```{r}
+published_plot
+```
+:::
+
+:::{#cr-ms-posted-abstracts-bio}
+
+```{r}
+#| warning: false
+bio_word_cloud
+```
+:::
+
+:::{#cr-ms-posted-abstracts-med}
+
+```{r}
+#| warning: false
+med_word_cloud
+```
+:::
+
+:::{#cr-ca-countries}
+
+```{r}
+countries_plot
+
+```
+:::
+:::
+
+## About
+
+The datasets and code to reproduce these results are openly available on Zenodo
+([doi:10.5281/zenodo.25399403](https://doi.org/10.5281/zenodo.25399403)), and [GitHub](https://github.com/openrxiv/2026-in-data).
