@@ -1,0 +1,5 @@
+project:
+  type: website
+  # Only render the report; not the README
+  render:
+    - index.qmd

@@ -50,6 +50,10 @@ rsconnect/
 .DS_Store
 
 # Quarto files
+/.quarto/
+/_site/
 *_files/
 *.html
 *.rmarkdown
+
+**/*.quarto_ipynb

@@ -25,9 +25,9 @@ install.packages(c(
 To render locally:
 
 ```bash
-quarto render index.qmd
+quarto render
 ```
-This repository renders the report to: [openrxiv.github.io/2026-in-data](https://openrxiv.github.io/2026-in-data)
+This repository published the report to: [openrxiv.github.io/2026-in-data](https://openrxiv.github.io/2026-in-data)
 
 ## Data
 
