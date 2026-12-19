@@ -1,0 +1,1 @@
+Sitemap: https://openrxiv.github.io/2026-in-data/sitemap.xml
